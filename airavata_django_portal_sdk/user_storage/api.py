@@ -858,7 +858,7 @@ def _determine_content_type(full_path, content_type=None, backend=None):
                     result = "text/plain"
         except UnicodeDecodeError:
             logger.debug(f"Failed to read as Unicode text: {full_path}")
-    return result
+    return result or "application/octet-stream"
 
 
 def _create_replica_location(full_path, file_name, storage_resource_id):
