@@ -4,6 +4,7 @@ from airavata.model.application.io.ttypes import DataType
 from airavata.model.experiment.ttypes import ExperimentModel
 from airavata.model.group.ttypes import ResourcePermissionType
 from django.conf import settings
+from django.core.exceptions import PermissionDenied
 
 from airavata_django_portal_sdk import remoteapi
 from airavata_django_portal_sdk.user_storage import api as user_storage
@@ -30,6 +31,11 @@ def launch(request, experiment_id):
     else:
         experiment = request.airavata_client.getExperiment(
             request.authz_token, experiment_id)
+        # The first launch moves the uploaded input files into the launching user's storage
+        if (not experiment.userConfigurationData.experimentDataDir
+                and experiment.userName != request.user.username):
+            raise PermissionDenied("Only the owner of an experiment can launch it for the first time. "
+                                   "Clone it to run your own copy.")
         _set_storage_id_and_data_dir(request, experiment)
         _move_tmp_input_file_uploads_to_data_dir(request, experiment)
         request.airavata_client.updateExperiment(

@@ -1,8 +1,9 @@
 import io
 import os
+import sys
 import tempfile
 import uuid
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 from urllib.parse import urlparse
 
 from airavata.model.data.replica.ttypes import (
@@ -14,6 +15,7 @@ from airavata.model.data.replica.ttypes import (
 from airavata.model.security.ttypes import AuthzToken
 from django.conf import settings
 from django.contrib.auth.models import User
+from django.core.exceptions import SuspiciousFileOperation
 from django.test import RequestFactory, TestCase, override_settings
 
 from airavata_django_portal_sdk.user_storage import api as user_storage
@@ -37,6 +39,82 @@ class BaseTestCase(TestCase):
         self.request.authz_token = AuthzToken(accessToken="dummy",
                                               claimsMap={'gatewayID': GATEWAY_ID,
                                                          'userName': self.user.username})
+
+
+class ListExperimentDirTests(BaseTestCase):
+
+    def _list_experiment_dir_of(self, owner):
+        "List an experiment directory with two new files, return the token that registered them"
+        auth_utils = MagicMock()
+        with tempfile.TemporaryDirectory() as tmpdirname, \
+                self.settings(GATEWAY_DATA_STORE_DIR=tmpdirname), \
+                patch.dict(sys.modules, {"django_airavata.apps.auth.utils": auth_utils}):
+            experiment_dir = os.path.join(tmpdirname, owner, "experiment")
+            os.makedirs(experiment_dir)
+            for name in ("output.txt", "error.txt"):
+                with open(os.path.join(experiment_dir, name), 'w') as f:
+                    f.write(name)
+            experiment = self.request.airavata_client.getExperiment.return_value
+            experiment.userName = owner
+            experiment.userConfigurationData.experimentDataDir = experiment_dir
+            user_storage.list_experiment_dir(self.request, "experiment-id")
+        self.assertEqual(2, self.request.airavata_client.registerDataProduct.call_count)
+        authz_token, data_product = self.request.airavata_client.registerDataProduct.call_args[0]
+        self.assertEqual(owner, data_product.ownerName)
+        return authz_token, auth_utils.get_service_account_authz_token
+
+    def test_own_file_is_registered_by_the_user(self):
+        authz_token, get_service_account_authz_token = self._list_experiment_dir_of(self.user.username)
+        self.assertIs(self.request.authz_token, authz_token)
+        get_service_account_authz_token.assert_not_called()
+
+    def test_shared_file_is_registered_by_the_service_account(self):
+        authz_token, get_service_account_authz_token = self._list_experiment_dir_of("otheruser")
+        self.assertIs(get_service_account_authz_token.return_value, authz_token)
+        get_service_account_authz_token.assert_called_once()
+
+
+class ExperimentPathTests(BaseTestCase):
+
+    def setUp(self):
+        super().setUp()
+        tmpdir = tempfile.TemporaryDirectory()
+        self.addCleanup(tmpdir.cleanup)
+        settings_override = self.settings(GATEWAY_DATA_STORE_DIR=tmpdir.name)
+        settings_override.enable()
+        self.addCleanup(settings_override.disable)
+        self.home = os.path.join(tmpdir.name, self.user.username)
+        self.experiment_dir = os.path.join(self.home, "project", "experiment")
+        os.makedirs(os.path.join(self.experiment_dir, "results", "nested"))
+        os.makedirs(os.path.join(self.home, "project", "experiment-2"))
+        experiment = self.request.airavata_client.getExperiment.return_value
+        experiment.userName = self.user.username
+        experiment.userConfigurationData.experimentDataDir = self.experiment_dir
+
+    def _calls(self, path):
+        return [
+            lambda: user_storage.list_experiment_dir(self.request, "experiment-id", path),
+            lambda: user_storage.listdir(self.request, path, experiment_id="experiment-id"),
+            lambda: user_storage.dir_exists(self.request, path, experiment_id="experiment-id"),
+            lambda: user_storage.delete_dir(self.request, path, experiment_id="experiment-id"),
+        ]
+
+    def test_paths_outside_of_the_experiment_dir_are_refused(self):
+        for path in ("..", "../..", "results/../..", "results/nested/../../../experiment-2", "../experiment-2",
+                     "/", self.home, self.experiment_dir + "-2", self.experiment_dir + "/../experiment-2"):
+            for call in self._calls(path):
+                with self.subTest(path=path), self.assertRaises(SuspiciousFileOperation):
+                    call()
+        self.assertTrue(os.path.isdir(os.path.join(self.home, "project", "experiment-2")))
+
+    def test_paths_inside_of_the_experiment_dir_are_accepted(self):
+        for path, names in (("", ["results"]), (".", ["results"]), ("results", ["nested"]), ("results/", ["nested"]),
+                            ("results/../results", ["nested"]), ("results/nested", []),
+                            (os.path.join(self.experiment_dir, "results"), ["nested"])):
+            with self.subTest(path=path):
+                directories, _ = user_storage.list_experiment_dir(self.request, "experiment-id", path)
+                self.assertEqual(names, [directory['name'] for directory in directories])
+                self.assertTrue(user_storage.dir_exists(self.request, path, experiment_id="experiment-id"))
 
 
 class SaveTests(BaseTestCase):
