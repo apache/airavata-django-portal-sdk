@@ -10,7 +10,7 @@ def read(fname):
 
 setup(
     name="airavata-django-portal-sdk",
-    version="1.8.4",
+    version="1.8.5",
     url="https://github.com/apache/airavata-django-portal-sdk",
     author="Apache Software Foundation",
     author_email="dev@airavata.apache.org",
@@ -26,8 +26,7 @@ setup(
         "django",
         "djangorestframework",
         "airavata-python-sdk",
-        # requests 2.28 drops support for Python 3.6
-        "requests < 2.28.0",
+        "requests",
         "zipstream-new",
     ],
     classifiers=[

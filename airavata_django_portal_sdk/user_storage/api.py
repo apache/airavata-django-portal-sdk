@@ -17,7 +17,7 @@ from airavata.model.data.replica.ttypes import (
     ReplicaPersistentType
 )
 from django.conf import settings
-from django.core.exceptions import ObjectDoesNotExist
+from django.core.exceptions import ObjectDoesNotExist, SuspiciousFileOperation
 from django.urls import reverse
 
 from airavata_django_portal_sdk import remoteapi
@@ -611,7 +611,7 @@ def list_experiment_dir(request, experiment_id, path="", storage_resource_id=Non
                                         storage_resource_id=storage_resource_id,
                                         owner_username=experiment.userName)
     exp_data_dir = experiment.userConfigurationData.experimentDataDir
-    exp_data_path = os.path.join(exp_data_dir, path)
+    exp_data_path = _get_path_in_experiment_dir(experiment, path)
     if backend.exists(exp_data_path):
         directories, files = backend.get_metadata(exp_data_path)
         for directory in directories:
@@ -781,8 +781,18 @@ def _save_data_product(request, full_path, storage_resource_id, name=None, conte
 def _register_data_product(request, full_path, data_product, storage_resource_id, owner=None):
     if owner is None:
         owner = request.user.username
+    authz_token = request.authz_token
+    if owner != request.user.username:
+        # Users may only register their own files; the portal itself registers those shared with them
+        from django_airavata.apps.auth.utils import (
+            get_service_account_authz_token
+        )
+        # One token serves all the files listed in a request
+        if not hasattr(request, "service_account_authz_token"):
+            request.service_account_authz_token = get_service_account_authz_token()
+        authz_token = request.service_account_authz_token
     product_uri = request.airavata_client.registerDataProduct(
-        request.authz_token, data_product
+        authz_token, data_product
     )
     from airavata_django_portal_sdk import models
     user_file_instance = models.UserFiles(
@@ -858,7 +868,7 @@ def _determine_content_type(full_path, content_type=None, backend=None):
                     result = "text/plain"
         except UnicodeDecodeError:
             logger.debug(f"Failed to read as Unicode text: {full_path}")
-    return result
+    return result or "application/octet-stream"
 
 
 def _create_replica_location(full_path, file_name, storage_resource_id):
@@ -905,14 +915,25 @@ def _get_replica_resource_id_and_filepath(data_product):
         return None, None
 
 
+def _get_path_in_experiment_dir(experiment, path):
+    "Join the path to the experiment's data directory; it may not lead out of that directory"
+    exp_data_dir = experiment.userConfigurationData.experimentDataDir
+    if not exp_data_dir:
+        raise ObjectDoesNotExist("Experiment data directory does not exist")
+    exp_data_dir = os.path.normpath(exp_data_dir)
+    final_path = os.path.normpath(os.path.join(exp_data_dir, path))
+    if final_path != exp_data_dir and not final_path.startswith(os.path.join(exp_data_dir, "")):
+        raise SuspiciousFileOperation(f"Path '{path}' is outside of the experiment data directory")
+    return final_path
+
+
 def _get_final_path(request, path, experiment_id):
     "If experiment_id is given, join the path to it's data directory"
     final_path = path
     if experiment_id is not None:
         experiment = request.airavata_client.getExperiment(
             request.authz_token, experiment_id)
-        exp_data_dir = experiment.userConfigurationData.experimentDataDir
-        final_path = os.path.join(exp_data_dir, path)
+        final_path = _get_path_in_experiment_dir(experiment, path)
     return final_path
 
 
@@ -922,6 +943,5 @@ def _get_final_path_and_owner_username(request, path, experiment_id):
     if experiment_id is not None:
         experiment = request.airavata_client.getExperiment(
             request.authz_token, experiment_id)
-        exp_data_dir = experiment.userConfigurationData.experimentDataDir
-        return os.path.join(exp_data_dir, path), experiment.userName
+        return _get_path_in_experiment_dir(experiment, path), experiment.userName
     return final_path, None

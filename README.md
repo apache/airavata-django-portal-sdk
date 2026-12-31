@@ -32,6 +32,46 @@ You can also just install the library with:
 pip install airavata-django-portal-sdk
 ```
 
+## Services and plugins
+
+`airavata_django_portal_sdk/services.py` lists what the portal needs from each of its services: `records`, `accounts`,
+`groups`, `profiles` and `jobsub`. The portal has an implementation of each, which uses Airavata. `PORTAL_SERVICES` in
+its `settings_local.py` replaces any of them. The SDK has two replacements, off by default:
+
+| Plugin | What it does |
+|---|---|
+| `plugin_local_records` | Projects, runs, applications and files in the portal's own database |
+| `plugin_local_jobsub` | Runs jobs on a Slurm cluster over SSH, with the portal's key |
+
+```
+PORTAL_PLUGINS = [
+    'airavata_django_portal_sdk.plugin_local_records',
+    'airavata_django_portal_sdk.plugin_local_jobsub',
+]
+PORTAL_SERVICES = {
+    'records': 'airavata_django_portal_sdk.plugin_local_records.records.Records',
+    'jobsub': 'airavata_django_portal_sdk.plugin_local_jobsub.jobs.Jobsub',
+}
+GATEWAY_DATA_STORE_DIR = '/data/users'  # has a folder for each user; the same as in USER_STORAGES
+GATEWAY_DATA_STORE_RESOURCE_ID = 'local'  # also as in USER_STORAGES
+SSH_JOB_SUBMISSION = {'SSH_KEY_PATH': '/home/portal/.ssh/id_ed25519'}
+GATEWAY_GROUPS = {  # IDs, from the groups service in use
+    'adminsGroupId': '...',
+    'readOnlyAdminsGroupId': '...',
+    'defaultGatewayUsersGroupId': '...',
+}
+```
+
+Then run `manage.py migrate`. `plugin_local_jobsub` also needs the cluster in the portal user's `known_hosts`, and
+`manage.py process_jobs` every minute, run as that user.
+
+- Airavata accepts only users who sign in through Keycloak: its `records`, `groups` and `profiles` need its `accounts`.
+- Airavata runs only the jobs of its own records: its `records` and `jobsub` go together.
+- `plugin_local_jobsub` works with any other `records` whose files are on the portal's own disk.
+- Clusters and group resource profiles are entries in `/djadmin`, in the form of Airavata's objects.
+- An output of an application has the name of its file in the job's folder as its value, for example `results/*.gz`.
+- The plugins need Python 3.10 or newer.
+
 ## Migrations
 
 ```

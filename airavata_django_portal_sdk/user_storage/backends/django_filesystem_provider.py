@@ -115,6 +115,8 @@ class DjangoFileSystemProvider(UserStorageProvider):
             return self.resource_id, datastore.path(resource_path)
         if not datastore.exists(resource_path):
             raise ObjectDoesNotExist(f"User resource_path does not exist {resource_path}")
+        if not dir_names and datastore.dir_exists(resource_path):
+            return self.resource_id, datastore.path(resource_path)
         valid_dir_names = []
         for dir_name in dir_names:
             valid_dir_names.append(datastore.get_valid_name(dir_name))
@@ -157,7 +159,8 @@ class _Datastore:
     def exists(self, path):
         """Check if path exists in this data store."""
         try:
-            return self.storage.exists(path)
+            # Django's own exists() counts broken symlinks since 5.1
+            return os.path.exists(self.path(path))
         except SuspiciousFileOperation as e:
             logger.warning(f"Invalid path: {e}")
             return False
@@ -201,8 +204,9 @@ class _Datastore:
         # file.name may be full path, so get just the name of the file
         file_name = name if name is not None else os.path.basename(file.name)
         user_data_storage = self.storage
-        file_path = os.path.join(
-            path, user_data_storage.get_valid_name(file_name))
+        # path may be absolute, but Django only saves to relative paths
+        file_path = self.rel_path(os.path.join(
+            path, user_data_storage.get_valid_name(file_name)))
         input_file_name = user_data_storage.save(file_path, file)
         input_file_fullpath = user_data_storage.path(input_file_name)
         return input_file_fullpath
