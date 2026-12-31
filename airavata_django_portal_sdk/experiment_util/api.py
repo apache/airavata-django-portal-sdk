@@ -40,8 +40,23 @@ def launch(request, experiment_id):
         _move_tmp_input_file_uploads_to_data_dir(request, experiment)
         request.airavata_client.updateExperiment(
             request.authz_token, experiment_id, experiment)
-        request.airavata_client.launchExperiment(
-            request.authz_token, experiment_id, settings.GATEWAY_ID)
+        # A portal with a replaceable job submission service provides request.jobsub
+        launch_experiment = request.jobsub.launch if hasattr(request, 'jobsub') \
+            else request.airavata_client.launchExperiment
+        launch_experiment(request.authz_token, experiment_id, settings.GATEWAY_ID)
+
+
+def cancel(request, experiment_id):
+    if remoteapi.is_remote_api_configured():
+        remoteapi.call(request,
+                       "/experiments/{experiment_id}/cancel/",
+                       path_params={"experiment_id": experiment_id},
+                       base_url="/api",
+                       method="post")
+    else:
+        cancel_experiment = request.jobsub.cancel if hasattr(request, 'jobsub') \
+            else request.airavata_client.terminateExperiment
+        cancel_experiment(request.authz_token, experiment_id, settings.GATEWAY_ID)
 
 
 def clone(request, experiment_id):
