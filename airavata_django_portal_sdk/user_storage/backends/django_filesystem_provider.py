@@ -115,6 +115,8 @@ class DjangoFileSystemProvider(UserStorageProvider):
             return self.resource_id, datastore.path(resource_path)
         if not datastore.exists(resource_path):
             raise ObjectDoesNotExist(f"User resource_path does not exist {resource_path}")
+        if not dir_names and datastore.dir_exists(resource_path):
+            return self.resource_id, datastore.path(resource_path)
         valid_dir_names = []
         for dir_name in dir_names:
             valid_dir_names.append(datastore.get_valid_name(dir_name))

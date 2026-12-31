@@ -19,6 +19,9 @@ from django.core.exceptions import SuspiciousFileOperation
 from django.test import RequestFactory, TestCase, override_settings
 
 from airavata_django_portal_sdk.user_storage import api as user_storage
+from airavata_django_portal_sdk.user_storage.backends import (
+    DjangoFileSystemProvider
+)
 
 GATEWAY_ID = 'test-gateway'
 
@@ -440,3 +443,14 @@ class SaveInputFileTests(BaseTestCase):
             self.assertNotEqual(dp1.replicaLocations[0].filePath, dp2.replicaLocations[0].filePath)
             # Check that the saved location was renamed to not conflict with the first upload
             self.assertTrue(os.path.basename(dp2.replicaLocations[0].filePath).startswith("foo_"))
+
+
+class DjangoFileSystemProviderTests(TestCase):
+
+    def test_existing_directory_is_returned(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = os.path.join(directory, 'testuser', 'run')
+            os.makedirs(folder)
+            token = AuthzToken(accessToken='', claimsMap={'userName': 'testuser'})
+            provider = DjangoFileSystemProvider(token, 'resource', context={}, directory=directory)
+            self.assertEqual(provider.create_dirs('run'), ('resource', folder))
